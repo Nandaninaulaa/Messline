@@ -3,8 +3,11 @@ import { redirect } from "next/navigation";
 import { Role } from "@prisma/client";
 import { getCurrentUser } from "@/lib/auth";
 import {
+  getDefaultReportRange,
   getExtraRevenueReport,
   getMealConsumptionReport,
+  parseReportDate,
+  toInputDate,
 } from "@/lib/reports";
 
 export const dynamic = "force-dynamic";
@@ -12,24 +15,6 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
   title: "Reports | Messline",
 };
-
-function formatUtcDate(val: string | undefined, fallback: Date): Date {
-  if (!val) return fallback;
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(val.trim());
-  if (!match) return fallback;
-  const y = Number(match[1]);
-  const m = Number(match[2]);
-  const d = Number(match[3]);
-  const date = new Date(Date.UTC(y, m - 1, d));
-  return isNaN(date.getTime()) ? fallback : date;
-}
-
-function toInputDate(d: Date): string {
-  const y = d.getUTCFullYear();
-  const m = String(d.getUTCMonth() + 1).padStart(2, "0");
-  const day = String(d.getUTCDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
 
 export default async function ReportsPage({
   searchParams,
@@ -42,12 +27,10 @@ export default async function ReportsPage({
     redirect("/");
   }
 
-  const now = new Date();
-  const defaultStartDate = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 7));
-  const defaultEndDate = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
+  const { startDate: defaultStartDate, endDate: defaultEndDate } = getDefaultReportRange();
 
-  const startDate = formatUtcDate(searchParams.start, defaultStartDate);
-  const endDate = formatUtcDate(searchParams.end, defaultEndDate);
+  const startDate = parseReportDate(searchParams.start, defaultStartDate);
+  const endDate = parseReportDate(searchParams.end, defaultEndDate);
   const startStr = toInputDate(startDate);
   const endStr = toInputDate(endDate);
   const reportType = searchParams.type === "revenue" ? "revenue" : "consumption";

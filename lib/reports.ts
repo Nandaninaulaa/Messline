@@ -1,5 +1,7 @@
 import { BookingStatus } from "@prisma/client";
 import { prisma } from "./db";
+import { calculateOfferingWastageMetrics } from "./prep";
+import { getISTServiceDate } from "./service-date";
 
 export type MealConsumptionRow = {
   date: string;
@@ -38,32 +40,55 @@ export function toInputDate(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
-export function calculateConsumptionMetrics(
-  bookings: { count: number; status: BookingStatus; updatedAt: Date }[],
-  cutoffAt: Date
-) {
-  let booked = 0;
-  let served = 0;
-  let noShow = 0;
-  let cancelledPreCutoff = 0;
-  let cancelledPostCutoff = 0;
-
-  for (const b of bookings) {
-    if (b.status === BookingStatus.BOOKED) booked += b.count;
-    else if (b.status === BookingStatus.SERVED) served += b.count;
-    else if (b.status === BookingStatus.NO_SHOW) noShow += b.count;
-    else if (b.status === BookingStatus.CANCELLED) {
-      if (b.updatedAt >= cutoffAt) {
-        cancelledPostCutoff += b.count;
-      } else {
-        cancelledPreCutoff += b.count;
-      }
-    }
+export function parseReportDate(
+  val: string | null | undefined,
+  fallback: Date,
+): Date {
+  if (!val) return fallback;
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(val.trim());
+  if (!match) return fallback;
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const d = Number(match[3]);
+  const date = new Date(Date.UTC(y, m - 1, d));
+  if (
+    isNaN(date.getTime()) ||
+    date.getUTCFullYear() !== y ||
+    date.getUTCMonth() !== m - 1 ||
+    date.getUTCDate() !== d
+  ) {
+    return fallback;
   }
+  return date;
+}
 
-  const totalCooked = booked + served + noShow + cancelledPostCutoff;
-  const wastageCount = noShow + cancelledPostCutoff;
-  const wastagePercent = totalCooked > 0 ? Math.round((wastageCount / totalCooked) * 100) : 0;
+export function getDefaultReportRange(now: Date = new Date()): {
+  startDate: Date;
+  endDate: Date;
+} {
+  return {
+    startDate: getISTServiceDate(now, -7),
+    endDate: getISTServiceDate(now, 1),
+  };
+}
+
+export function calculateConsumptionMetrics(
+  bookings: { count: number; status: BookingStatus }[],
+  quantityTotal: number,
+  quantityLeft: number,
+) {
+  const {
+    bookedCount: booked,
+    servedCount: served,
+    noShowCount: noShow,
+    restockedCount: cancelledPreCutoff,
+    cancelledAfterCutoffCount: cancelledPostCutoff,
+    finalCookCount: totalCooked,
+    wastageCount,
+  } = calculateOfferingWastageMetrics(bookings, quantityTotal, quantityLeft);
+
+  const wastagePercent =
+    totalCooked > 0 ? Math.round((wastageCount / totalCooked) * 100) : 0;
 
   return {
     booked,
@@ -78,25 +103,18 @@ export function calculateConsumptionMetrics(
 }
 
 export function calculateRevenueMetrics(
-  bookings: { count: number; status: BookingStatus; updatedAt: Date }[],
-  cutoffAt: Date,
-  priceRupees: number
+  bookings: { count: number; status: BookingStatus }[],
+  quantityTotal: number,
+  quantityLeft: number,
+  priceRupees: number,
 ) {
-  let servedCount = 0;
-  let noShowCount = 0;
-  let activeBookedCount = 0;
-  let postCutoffCancelledCount = 0;
+  const {
+    servedCount,
+    noShowCount,
+    finalCookCount: totalSold,
+    cancelledAfterCutoffCount: postCutoffCancelledCount,
+  } = calculateOfferingWastageMetrics(bookings, quantityTotal, quantityLeft);
 
-  for (const b of bookings) {
-    if (b.status === BookingStatus.SERVED) servedCount += b.count;
-    else if (b.status === BookingStatus.NO_SHOW) noShowCount += b.count;
-    else if (b.status === BookingStatus.BOOKED) activeBookedCount += b.count;
-    else if (b.status === BookingStatus.CANCELLED && b.updatedAt >= cutoffAt) {
-      postCutoffCancelledCount += b.count;
-    }
-  }
-
-  const totalSold = activeBookedCount + servedCount + noShowCount + postCutoffCancelledCount;
   const totalRevenueRupees = totalSold * priceRupees;
   const servedRevenueRupees = servedCount * priceRupees;
   const noShowRevenueRupees = (noShowCount + postCutoffCancelledCount) * priceRupees;
@@ -113,7 +131,9 @@ export function calculateRevenueMetrics(
 
 export function escapeCSVField(value: string | number | boolean | null | undefined): string {
   if (value === null || value === undefined) return "";
-  const str = String(value);
+  const raw = String(value);
+  // Neutralize spreadsheet formula injection (CSV injection)
+  const str = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
   if (str.includes(",") || str.includes('"') || str.includes("\n") || str.includes("\r")) {
     return `"${str.replace(/"/g, '""')}"`;
   }
@@ -142,12 +162,11 @@ export async function getMealConsumptionReport(
     },
     include: {
       menuItem: { select: { name: true, included: true, priceRupees: true } },
-      service: { select: { meal: true, serviceDate: true, cutoffAt: true } },
+      service: { select: { meal: true, serviceDate: true } },
       bookings: {
         select: {
           count: true,
           status: true,
-          updatedAt: true,
         },
       },
     },
@@ -163,7 +182,11 @@ export async function getMealConsumptionReport(
   let totalWastedAll = 0;
 
   const rows: MealConsumptionRow[] = offerings.map((offering) => {
-    const metrics = calculateConsumptionMetrics(offering.bookings, offering.service.cutoffAt);
+    const metrics = calculateConsumptionMetrics(
+      offering.bookings,
+      offering.quantityTotal,
+      offering.quantityLeft,
+    );
 
     totalCookedAll += metrics.totalCooked;
     totalServedAll += metrics.served;
@@ -208,12 +231,11 @@ export async function getExtraRevenueReport(
     },
     include: {
       menuItem: { select: { name: true, priceRupees: true } },
-      service: { select: { meal: true, serviceDate: true, cutoffAt: true } },
+      service: { select: { meal: true, serviceDate: true } },
       bookings: {
         select: {
           count: true,
           status: true,
-          updatedAt: true,
         },
       },
     },
@@ -230,7 +252,12 @@ export async function getExtraRevenueReport(
 
   for (const offering of offerings) {
     const price = offering.menuItem.priceRupees ?? 0;
-    const metrics = calculateRevenueMetrics(offering.bookings, offering.service.cutoffAt, price);
+    const metrics = calculateRevenueMetrics(
+      offering.bookings,
+      offering.quantityTotal,
+      offering.quantityLeft,
+      price,
+    );
 
     overallRevenue += metrics.totalRevenueRupees;
 

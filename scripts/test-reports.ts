@@ -3,6 +3,8 @@ import { BookingStatus } from "@prisma/client";
 import {
   calculateConsumptionMetrics,
   calculateRevenueMetrics,
+  getDefaultReportRange,
+  parseReportDate,
   toInputDate,
   buildCSV,
   escapeCSVField,
@@ -10,26 +12,18 @@ import {
 
 console.log("Running reconciliation & audit tests for meal consumption & revenue reports...");
 
-const cutoffAt = new Date("2026-04-10T10:00:00.000Z");
-const beforeCutoff = new Date("2026-04-10T09:00:00.000Z");
-const afterCutoff = new Date("2026-04-10T11:00:00.000Z");
-
-// 1. Seed bookings across served, no-show, pre-cutoff cancel, post-cutoff cancel, and active booked
+// 1. Seed bookings across served, no-show, cancelled (restocked + post-cutoff), and active booked
+// quantityTotal = 10, quantityLeft = 2 => finalCookCount = 8
+// Active/served/noShow = 3 + 2 + 1 = 6; totalCancelled = 3 => 2 post-cutoff, 1 pre-cutoff (restocked)
 const bookings = [
-  // 3 plates active booked
-  { count: 3, status: BookingStatus.BOOKED, updatedAt: beforeCutoff },
-  // 2 plates served
-  { count: 2, status: BookingStatus.SERVED, updatedAt: afterCutoff },
-  // 1 plate no-show
-  { count: 1, status: BookingStatus.NO_SHOW, updatedAt: afterCutoff },
-  // 1 plate cancelled BEFORE cutoff (kitchen does not prepare, not charged)
-  { count: 1, status: BookingStatus.CANCELLED, updatedAt: beforeCutoff },
-  // 2 plates cancelled AFTER cutoff (kitchen has already prepared, counted as cooked & wasted)
-  { count: 2, status: BookingStatus.CANCELLED, updatedAt: afterCutoff },
+  { count: 3, status: BookingStatus.BOOKED },
+  { count: 2, status: BookingStatus.SERVED },
+  { count: 1, status: BookingStatus.NO_SHOW },
+  { count: 3, status: BookingStatus.CANCELLED },
 ];
 
 console.log("Testing calculateConsumptionMetrics...");
-const consumption = calculateConsumptionMetrics(bookings, cutoffAt);
+const consumption = calculateConsumptionMetrics(bookings, 10, 2);
 
 // Verification:
 // Total cooked = 3 (active) + 2 (served) + 1 (no-show) + 2 (cancelled post-cutoff) = 8
@@ -49,7 +43,7 @@ console.log("✓ Consumption metrics match expected audit numbers.");
 // 2. Extra dish revenue calculations
 console.log("Testing calculateRevenueMetrics...");
 const priceRupees = 50;
-const revenue = calculateRevenueMetrics(bookings, cutoffAt, priceRupees);
+const revenue = calculateRevenueMetrics(bookings, 10, 2, priceRupees);
 
 // Sold count = 3 (booked) + 2 (served) + 1 (no-show) + 2 (post-cutoff cancelled) = 8
 assert.equal(revenue.totalSold, 8, "Total sold must equal 8 plates");
@@ -68,14 +62,15 @@ console.log("✓ Revenue metrics match expected audit numbers.");
 
 // 3. Edge Cases
 console.log("Testing edge cases...");
-const emptyConsumption = calculateConsumptionMetrics([], cutoffAt);
+const emptyConsumption = calculateConsumptionMetrics([], 10, 10);
 assert.equal(emptyConsumption.totalCooked, 0);
 assert.equal(emptyConsumption.wastageCount, 0);
 assert.equal(emptyConsumption.wastagePercent, 0, "Empty bookings yield 0% wastage");
 
 const allServed = calculateConsumptionMetrics(
-  [{ count: 5, status: BookingStatus.SERVED, updatedAt: afterCutoff }],
-  cutoffAt
+  [{ count: 5, status: BookingStatus.SERVED }],
+  5,
+  0
 );
 assert.equal(allServed.totalCooked, 5);
 assert.equal(allServed.wastageCount, 0);
@@ -83,20 +78,35 @@ assert.equal(allServed.wastagePercent, 0, "All served yields 0% wastage");
 
 const allWasted = calculateConsumptionMetrics(
   [
-    { count: 3, status: BookingStatus.NO_SHOW, updatedAt: afterCutoff },
-    { count: 2, status: BookingStatus.CANCELLED, updatedAt: afterCutoff },
+    { count: 3, status: BookingStatus.NO_SHOW },
+    { count: 2, status: BookingStatus.CANCELLED },
   ],
-  cutoffAt
+  5,
+  0
 );
 assert.equal(allWasted.totalCooked, 5);
 assert.equal(allWasted.wastageCount, 5);
 assert.equal(allWasted.wastagePercent, 100, "All no-show / post-cutoff yields 100% wastage");
 
-// 4. CSV Escaping & Header generation
+// 4. CSV Escaping, Formula Injection & Date helpers
 console.log("Testing CSV builder and date formatting...");
 assert.equal(escapeCSVField('Test "Special" Dish'), '"Test ""Special"" Dish"');
 assert.equal(escapeCSVField("Dish, with comma"), '"Dish, with comma"');
 assert.equal(escapeCSVField("NormalDish"), "NormalDish");
+assert.equal(escapeCSVField("=cmd|'/C calc'!A0"), "'=cmd|'/C calc'!A0");
+assert.equal(escapeCSVField("+1+1"), "'+1+1");
+assert.equal(escapeCSVField("-100"), "'-100");
+assert.equal(escapeCSVField("@SUM(A1:A2)"), "'@SUM(A1:A2)");
+
+const fallback = new Date(Date.UTC(2026, 3, 1));
+assert.equal(parseReportDate("2026-04-15", fallback).toISOString(), "2026-04-15T00:00:00.000Z");
+assert.equal(parseReportDate("2026-02-30", fallback).toISOString(), fallback.toISOString());
+
+// 2026-04-15T20:00:00Z is 2026-04-16T01:30:00+05:30 in IST
+const istMidnightBoundary = new Date("2026-04-15T20:00:00.000Z");
+const range = getDefaultReportRange(istMidnightBoundary);
+assert.equal(toInputDate(range.startDate), "2026-04-09");
+assert.equal(toInputDate(range.endDate), "2026-04-17");
 
 const csvResult = buildCSV(["Name", "Count"], [["Biryani", 10], ['Kheer, "Sweet"', 5]]);
 assert.equal(

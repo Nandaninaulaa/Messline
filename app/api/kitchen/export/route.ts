@@ -3,23 +3,14 @@ import { Role } from "@prisma/client";
 import { getCurrentUser } from "@/lib/auth";
 import {
   buildCSV,
+  getDefaultReportRange,
   getExtraRevenueReport,
   getMealConsumptionReport,
+  parseReportDate,
   toInputDate,
 } from "@/lib/reports";
 
 export const dynamic = "force-dynamic";
-
-function parseDate(val: string | null, fallback: Date): Date {
-  if (!val) return fallback;
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(val.trim());
-  if (!match) return fallback;
-  const y = Number(match[1]);
-  const m = Number(match[2]);
-  const d = Number(match[3]);
-  const date = new Date(Date.UTC(y, m - 1, d));
-  return isNaN(date.getTime()) ? fallback : date;
-}
 
 export async function GET(request: NextRequest) {
   const user = await getCurrentUser();
@@ -30,12 +21,10 @@ export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const reportType = searchParams.get("type") === "revenue" ? "revenue" : "consumption";
 
-  const now = new Date();
-  const defaultStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 7));
-  const defaultEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
+  const { startDate: defaultStart, endDate: defaultEnd } = getDefaultReportRange();
 
-  const startDate = parseDate(searchParams.get("start"), defaultStart);
-  const endDate = parseDate(searchParams.get("end"), defaultEnd);
+  const startDate = parseReportDate(searchParams.get("start"), defaultStart);
+  const endDate = parseReportDate(searchParams.get("end"), defaultEnd);
 
   if (reportType === "revenue") {
     const { rows } = await getExtraRevenueReport(startDate, endDate);
