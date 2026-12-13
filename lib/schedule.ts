@@ -1,5 +1,14 @@
 import { Meal } from "@prisma/client";
 import { prisma } from "./db";
+import { getISTServiceDate } from "./service-date";
+
+export const MIN_WEEK_OFFSET = -12;
+export const MAX_WEEK_OFFSET = 12;
+
+export function clampWeekOffset(offsetWeeks: number): number {
+  if (!Number.isFinite(offsetWeeks)) return 0;
+  return Math.max(MIN_WEEK_OFFSET, Math.min(MAX_WEEK_OFFSET, Math.trunc(offsetWeeks)));
+}
 
 export type ScheduleOffering = {
   id: string;
@@ -46,28 +55,27 @@ function formatIsoDate(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
-export function getMondayOfWeek(offsetWeeks: number = 0): Date {
-  const now = new Date();
-  const utcNow = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
-  const dayOfWeek = utcNow.getUTCDay(); // 0 is Sunday, 1 is Monday...
+export function getMondayOfWeek(offsetWeeks: number = 0, now: Date = new Date()): Date {
+  const clamped = clampWeekOffset(offsetWeeks);
+  const todayIst = getISTServiceDate(now);
+  const dayOfWeek = todayIst.getUTCDay(); // 0 is Sunday, 1 is Monday...
   const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
-  const monday = new Date(utcNow.getTime() + diffToMonday * 86400000);
-  monday.setUTCDate(monday.getUTCDate() + offsetWeeks * 7);
-  return monday;
+  return new Date(todayIst.getTime() + (diffToMonday + clamped * 7) * 86400000);
 }
 
 export async function getWeeklySchedule(
   offsetWeeks: number = 0,
   studentUserId?: string
 ): Promise<WeeklyScheduleResult> {
-  const monday = getMondayOfWeek(offsetWeeks);
+  const clampedOffset = clampWeekOffset(offsetWeeks);
+  const now = new Date();
+  const monday = getMondayOfWeek(clampedOffset, now);
   const sunday = new Date(monday.getTime() + 6 * 86400000);
 
   const startUtc = new Date(Date.UTC(monday.getUTCFullYear(), monday.getUTCMonth(), monday.getUTCDate(), 0, 0, 0));
   const endUtc = new Date(Date.UTC(sunday.getUTCFullYear(), sunday.getUTCMonth(), sunday.getUTCDate(), 23, 59, 59));
 
-  const now = new Date();
-  const todayIso = formatIsoDate(now);
+  const todayIso = formatIsoDate(getISTServiceDate(now));
 
   const services = await prisma.service.findMany({
     where: {
@@ -164,7 +172,7 @@ export async function getWeeklySchedule(
   }
 
   return {
-    weekOffset: offsetWeeks,
+    weekOffset: clampedOffset,
     startMonday: monday,
     endSunday: sunday,
     days,

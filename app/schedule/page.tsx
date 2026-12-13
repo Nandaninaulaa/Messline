@@ -2,7 +2,13 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Meal, Role } from "@prisma/client";
 import { getCurrentUser } from "@/lib/auth";
-import { getWeeklySchedule } from "@/lib/schedule";
+import { mealLabel, priceLabel } from "@/lib/format";
+import {
+  clampWeekOffset,
+  getWeeklySchedule,
+  MAX_WEEK_OFFSET,
+  MIN_WEEK_OFFSET,
+} from "@/lib/schedule";
 import { bookPlatesAction } from "@/app/actions";
 
 export const dynamic = "force-dynamic";
@@ -21,16 +27,6 @@ const ERROR_MESSAGES: Record<string, string> = {
   SOLD_OUT: "This dish is sold out.",
 };
 
-function mealLabel(meal: Meal): string {
-  return meal.charAt(0).toUpperCase() + meal.slice(1).toLowerCase();
-}
-
-function priceLabel(included: boolean, priceRupees: number | null): string {
-  if (included) return "Included";
-  if (priceRupees == null) return "No price";
-  return `₹${priceRupees}`;
-}
-
 export default async function SchedulePage({
   searchParams,
 }: {
@@ -39,7 +35,8 @@ export default async function SchedulePage({
   const user = await getCurrentUser();
   const isStudent = user?.role === Role.STUDENT;
 
-  const weekOffset = parseInt(searchParams.week ?? "0", 10) || 0;
+  const parsedWeek = Number.parseInt(searchParams.week ?? "0", 10);
+  const weekOffset = clampWeekOffset(Number.isNaN(parsedWeek) ? 0 : parsedWeek);
   const schedule = await getWeeklySchedule(weekOffset, user?.id);
 
   const startFormatted = schedule.startMonday.toLocaleDateString("en-IN", {
@@ -71,12 +68,14 @@ export default async function SchedulePage({
         </div>
 
         <div className="flex items-center gap-2 text-sm">
-          <Link
-            href={`/schedule?week=${weekOffset - 1}`}
-            className="rounded border border-neutral-300 px-3 py-1.5 font-medium text-neutral-700 hover:bg-neutral-50"
-          >
-            ← Previous
-          </Link>
+          {weekOffset > MIN_WEEK_OFFSET && (
+            <Link
+              href={`/schedule?week=${weekOffset - 1}`}
+              className="rounded border border-neutral-300 px-3 py-1.5 font-medium text-neutral-700 hover:bg-neutral-50"
+            >
+              ← Previous
+            </Link>
+          )}
           {weekOffset !== 0 && (
             <Link
               href="/schedule"
@@ -85,12 +84,14 @@ export default async function SchedulePage({
               Current Week
             </Link>
           )}
-          <Link
-            href={`/schedule?week=${weekOffset + 1}`}
-            className="rounded border border-neutral-300 px-3 py-1.5 font-medium text-neutral-700 hover:bg-neutral-50"
-          >
-            Next →
-          </Link>
+          {weekOffset < MAX_WEEK_OFFSET && (
+            <Link
+              href={`/schedule?week=${weekOffset + 1}`}
+              className="rounded border border-neutral-300 px-3 py-1.5 font-medium text-neutral-700 hover:bg-neutral-50"
+            >
+              Next →
+            </Link>
+          )}
         </div>
       </div>
 

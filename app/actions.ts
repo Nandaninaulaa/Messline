@@ -18,15 +18,32 @@ export async function signOut() {
 }
 
 function safeRedirectUrl(rawUrl: unknown, params: Record<string, string>): string {
-  const str = typeof rawUrl === "string" ? rawUrl : "/";
-  const validUrl = str.startsWith("/") && !str.startsWith("//") ? str : "/";
-  const [path, queryString] = validUrl.split("?");
-  const searchParams = new URLSearchParams(queryString || "");
-  for (const [key, val] of Object.entries(params)) {
-    searchParams.set(key, val);
+  const str = typeof rawUrl === "string" ? rawUrl.trim() : "/";
+  let basePath = "/";
+  const nextParams = new URLSearchParams();
+
+  if (str && !str.includes("\\") && str.startsWith("/") && !str.startsWith("//")) {
+    const qIdx = str.indexOf("?");
+    const path = qIdx === -1 ? str : str.slice(0, qIdx);
+    const queryString = qIdx === -1 ? "" : str.slice(qIdx + 1);
+
+    if (path === "/" || path === "/schedule") {
+      basePath = path;
+      if (path === "/schedule" && queryString) {
+        const rawWeek = new URLSearchParams(queryString).get("week");
+        if (rawWeek !== null && /^-?\d+$/.test(rawWeek)) {
+          const weekInt = Math.max(-12, Math.min(12, Number.parseInt(rawWeek, 10)));
+          nextParams.set("week", String(weekInt));
+        }
+      }
+    }
   }
-  const query = searchParams.toString();
-  return query ? `${path}?${query}` : path;
+
+  for (const [key, val] of Object.entries(params)) {
+    nextParams.set(key, val);
+  }
+  const query = nextParams.toString();
+  return query ? `${basePath}?${query}` : basePath;
 }
 
 export async function bookPlatesAction(formData: FormData) {
