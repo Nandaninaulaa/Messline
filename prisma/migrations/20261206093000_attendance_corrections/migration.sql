@@ -1,8 +1,8 @@
 ALTER TABLE "Booking" ADD COLUMN "attendanceVersion" INTEGER NOT NULL DEFAULT 0;
 CREATE TABLE "AttendanceCorrection" (
-  "id" TEXT NOT NULL PRIMARY KEY,
-  "bookingId" TEXT NOT NULL REFERENCES "Booking"("id") ON DELETE RESTRICT ON UPDATE CASCADE,
-  "actorId" TEXT NOT NULL REFERENCES "User"("id") ON DELETE RESTRICT ON UPDATE CASCADE,
+  "id" TEXT NOT NULL,
+  "bookingId" TEXT NOT NULL,
+  "actorId" TEXT NOT NULL,
   "requestId" TEXT NOT NULL,
   "fromStatus" "BookingStatus" NOT NULL,
   "toStatus" "BookingStatus" NOT NULL,
@@ -10,6 +10,9 @@ CREATE TABLE "AttendanceCorrection" (
   "toVersion" INTEGER NOT NULL,
   "reason" VARCHAR(500) NOT NULL,
   "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT "AttendanceCorrection_pkey" PRIMARY KEY ("id"),
+  CONSTRAINT "AttendanceCorrection_bookingId_fkey" FOREIGN KEY ("bookingId") REFERENCES "Booking"("id") ON DELETE RESTRICT ON UPDATE CASCADE,
+  CONSTRAINT "AttendanceCorrection_actorId_fkey" FOREIGN KEY ("actorId") REFERENCES "User"("id") ON DELETE RESTRICT ON UPDATE CASCADE,
   CONSTRAINT "attendance_correction_transition" CHECK (
     "fromStatus" IN ('SERVED', 'NO_SHOW') AND "toStatus" IN ('SERVED', 'NO_SHOW') AND
     "fromStatus" <> "toStatus" AND "toVersion" = "fromVersion" + 1 AND
