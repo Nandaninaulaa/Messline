@@ -31,6 +31,9 @@ export default async function RootLayout({ children }: { children: React.ReactNo
                   </span>
                   {user.role === "STUDENT" && (
                     <>
+                      <Link href="/schedule" className="underline">
+                        Schedule
+                      </Link>
                       <Link href="/bookings" className="underline">
                         My bookings
                       </Link>
