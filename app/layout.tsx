@@ -26,8 +26,11 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             <div className="flex items-center gap-3 text-sm">
               {user ? (
                 <>
-                  <span>
-                    Signed in as {user.name} ({user.role.toLowerCase()})
+                  <span className="flex items-center gap-2">
+                    {user.name}
+                    <span className="rounded-full bg-neutral-100 px-2 py-0.5 text-xs text-neutral-600">
+                      {user.role.toLowerCase()}
+                    </span>
                   </span>
                   {user.role === "STUDENT" && (
                     <>
