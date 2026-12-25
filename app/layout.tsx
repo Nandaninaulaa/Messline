@@ -19,11 +19,11 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     <html lang="en">
       <body className={`${inter.className} flex min-h-screen flex-col`}>
         <header className="border-b border-neutral-200 bg-white">
-          <div className="mx-auto flex max-w-3xl items-center justify-between px-6 py-3">
+          <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between px-6 py-3">
             <Link href="/" className="font-semibold">
               Messline
             </Link>
-            <div className="flex items-center gap-3 text-sm">
+            <div className="flex flex-wrap items-center gap-3 gap-y-2 text-sm">
               {user ? (
                 <>
                   <span className="flex items-center gap-2">
